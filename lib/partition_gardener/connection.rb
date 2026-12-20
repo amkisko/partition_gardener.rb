@@ -181,6 +181,7 @@ module PartitionGardener
     end
 
     def parse_bound_value(value)
+      return Date.iso8601(value) if value.match?(/\A\d{4}-\d{2}-\d{2}\z/)
       return Date.parse(value) if value.include?("-")
 
       value.to_i

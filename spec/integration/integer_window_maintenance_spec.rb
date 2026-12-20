@@ -42,4 +42,20 @@ RSpec.describe "integer window maintenance", :integration do
     expect(count_rows(hot_partition)).to eq(2)
     expect(count_rows(current_name(table_name), where: "id >= 1000 AND id < 2000")).to eq(0)
   end
+
+  it "counts bands relative to the configured origin and clips the last one" do
+    register_integer_window!(table_name, active_id_lo: 13, active_id_width: 12, current_band_size: 5)
+    keys = [13, 17, 18, 23, 24, 25]
+    keys.each { |id| insert_row!(table_name, id: id) }
+    2.times do
+      PartitionGardener.run!(table_name: table_name)
+      plan = PartitionGardener.plan(table_name: table_name)
+      expect(plan.hot_buckets).to eq([13, 23])
+      expect(plan.changed).to be(false)
+      expect(plan.target_segments.map { |part| [part.range_start, part.range_end] }).to eq(
+        [[13, 18], [18, 23], [23, 25], [25, :max]]
+      )
+      expect(PartitionGardener::Integration::Database.connection.select_values("SELECT id FROM #{table_name} ORDER BY id")).to eq(keys)
+    end
+  end
 end

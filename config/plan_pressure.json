@@ -1,0 +1,20 @@
+{
+  "64": {
+    "plan_ms": 4,
+    "render_ms": 3,
+    "bytes": 32728,
+    "wall_ms": 21,
+    "cpu_ms": 21,
+    "queries": 49,
+    "rss_bytes": 42299392
+  },
+  "512": {
+    "plan_ms": 12,
+    "render_ms": 5,
+    "bytes": 259113,
+    "wall_ms": 138,
+    "cpu_ms": 138,
+    "queries": 385,
+    "rss_bytes": 43844404
+  }
+}

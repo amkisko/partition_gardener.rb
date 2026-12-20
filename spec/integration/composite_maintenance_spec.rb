@@ -47,6 +47,20 @@ RSpec.describe "composite maintenance", :integration do
     expect(partition_attached?(workspace_name, "#{workspace_name}_a_01")).to be(true)
   end
 
+  it "preserves the full key set across list, hash and unmatched branches" do
+    connection = PartitionGardener::Integration::Database.connection
+    %w[cached workspace unknown].each do |branch|
+      (1..8).each { |key| insert_composite_row!(parent_name, id: key, branch: branch, workspace_id: key) }
+    end
+    query = "SELECT id, branch, workspace_id FROM #{parent_name} ORDER BY branch, id"
+    original = connection.select_rows(query)
+    2.times do
+      PartitionGardener.run!(table_name: parent_name)
+      expect(connection.select_rows(query)).to eq(original)
+      expect(count_rows(default_name(parent_name))).to eq(8)
+    end
+  end
+
   it "run! with the parent table name maintains list and hash branch tables" do
     insert_composite_row!(parent_name, id: 1, branch: "cached", workspace_id: 10)
     insert_composite_row!(parent_name, id: 2, branch: "workspace", workspace_id: 20)

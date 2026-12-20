@@ -9,7 +9,7 @@ module PartitionGardener
     end
 
     def load(table_name)
-      ensure_schema!
+      ensure_schema!(verify: true)
       sql = load_sql(table_name)
       row = connection.execute(sql).first
 
@@ -35,11 +35,12 @@ module PartitionGardener
       connection.execute(sql)
     end
 
-    def ensure_schema!
-      return if @schema_ready
+    def ensure_schema!(verify: false)
+      return if @schema_ready && !verify
 
       @schema_mutex.synchronize do
-        return if @schema_ready
+        # Creation in an earlier maintenance transaction may have rolled back.
+        return if @schema_ready && (!verify || catalog_relation_exists?(storage_table_name))
 
         migrate_legacy_table!
         connection.execute(create_table_sql)

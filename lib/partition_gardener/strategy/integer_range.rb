@@ -234,19 +234,22 @@ module PartitionGardener
       end
 
       def counts_by_bucket_in_partition(partition_name, window)
-        partition_key_column = @config[:partition_key_column]
-        band = current_band_size
+        column = connection.quote_column_name(@config[:partition_key_column])
+        band = Integer(current_band_size)
+        lower = Integer(window.fetch(:start))
+        upper = Integer(window.fetch(:end))
 
         sql = <<~SQL
-          SELECT (#{connection.quote_column_name(partition_key_column)} / #{band}) * #{band} AS bucket,
+          SELECT #{lower} + ((#{column} - #{lower}) / #{band}) * #{band} AS bucket,
                  COUNT(*)::int AS row_count
           FROM #{Connection.quoted_table(partition_name)}
+          WHERE #{column} >= #{lower} AND #{column} < #{upper}
           GROUP BY 1
         SQL
 
         connection.execute(sql).each_with_object({}) do |row, counts|
           bucket = row["bucket"].to_i
-          counts[bucket] = row["row_count"].to_i if bucket_in_window?(bucket, window)
+          counts[bucket] = row["row_count"].to_i
         end
       end
 

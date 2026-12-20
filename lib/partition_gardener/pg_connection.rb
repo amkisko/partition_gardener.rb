@@ -67,13 +67,28 @@ module PartitionGardener
       Result.new(@raw_connection.exec(sql))
     end
 
-    def transaction
-      @raw_connection.exec("BEGIN")
-      yield
-      @raw_connection.exec("COMMIT")
-    rescue
-      @raw_connection.exec("ROLLBACK")
-      raise
+    def transaction_open?
+      @raw_connection.transaction_status != PG::PQTRANS_IDLE
+    end
+
+    def transaction(requires_new: false)
+      nested = transaction_open?
+      return yield if nested && !requires_new
+
+      @raw_connection.exec(nested ? "SAVEPOINT gardener_step" : "BEGIN")
+      begin
+        result = yield
+        @raw_connection.exec(nested ? "RELEASE SAVEPOINT gardener_step" : "COMMIT")
+        result
+      rescue
+        if nested
+          @raw_connection.exec("ROLLBACK TO SAVEPOINT gardener_step")
+          @raw_connection.exec("RELEASE SAVEPOINT gardener_step")
+        else
+          @raw_connection.exec("ROLLBACK")
+        end
+        raise
+      end
     end
 
     def table_exists?(table_name)

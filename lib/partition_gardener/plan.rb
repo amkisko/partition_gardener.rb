@@ -40,9 +40,7 @@ module PartitionGardener
       end
 
       def changed?(attached_segments)
-        attached_signatures = attached_segments.map(&:signature).sort
-        target_signatures = segments.map(&:signature).sort
-        attached_signatures != target_signatures
+        PlanDiff.changed?(attached_segments, segments)
       end
     end
   end

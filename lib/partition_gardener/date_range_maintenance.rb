@@ -116,6 +116,7 @@ module PartitionGardener
 
     def finalize_archive_from_source!(identifier, source_partition_name)
       return if archive_attach_overlaps_current?(identifier)
+      return if partial_date_bucket?(identifier)
 
       partition_name = archive_partition_name(identifier)
       where_condition = strategy.bucket_where_condition(identifier)
@@ -181,6 +182,10 @@ module PartitionGardener
 
     def drain_remaining_default_rows!(known_row_count: nil)
       default_name = default_partition_name(table_name)
+      # Once dedicated ranges have been materialized, any row still in an
+      # attached DEFAULT would be routed straight back to that same child.
+      return if Connection.partition_attached?(table_name, default_name)
+
       where_condition = strategy.default_partition_drain_where_condition
       return if where_condition == "FALSE"
 
@@ -226,6 +231,20 @@ module PartitionGardener
       return false unless current_lower_bound
 
       strategy.beginning_of_bucket(identifier) >= current_lower_bound
+    end
+
+    def partial_date_bucket?(identifier)
+      layout = strategy
+      return false unless layout.is_a?(Strategy::DateRange)
+
+      lower = layout.beginning_of_bucket(identifier)
+      upper = DateBucket.next_bucket(lower, @config.fetch(:bucket, :month))
+      Connection.attached_partitions(table_name).any? do |part|
+        next false if part.default || layout.tail_slot_name?(part.name)
+        next false unless part.range_start.is_a?(Date) && part.range_start < upper
+
+        part.range_end == :max || (part.range_end.is_a?(Date) && part.range_end > lower)
+      end
     end
 
     def ensure_archive_partition_attached!(identifier, partition_name:, source_partition_name:)

@@ -15,7 +15,9 @@ module PartitionGardener
     end
 
     def self.changed?(attached_segments, target_segments)
-      attached_segments.map(&:signature).sort != target_segments.map(&:signature).sort
+      return true unless attached_segments.size == target_segments.size
+
+      attached_segments.map(&:signature).tally != target_segments.map(&:signature).tally
     end
 
     def initialize(attached_segments, target_segments)

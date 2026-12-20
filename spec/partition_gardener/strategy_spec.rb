@@ -83,10 +83,6 @@ RSpec.describe PartitionGardener::Strategy::DateRange do
       default_rows: 0
     }
 
-    allow(strategy).to receive(:hot_bucket_partitions_in_window).with(window).and_return(
-      [["events_2026_09", hot_bucket]]
-    )
-
     expect(PartitionGardener::Connection).not_to receive(:count_rows_in_partition_table)
 
     expect(strategy.hot_buckets_in_window(heatmap, window)).to eq([hot_bucket])

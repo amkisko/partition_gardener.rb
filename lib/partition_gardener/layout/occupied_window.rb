@@ -31,7 +31,7 @@ module PartitionGardener
             range_end: partition.range_end,
             kind: :hot_bucket
           )
-        end.sort_by(&:range_start)
+        end
       end
 
       def overlap?(partition, window)
@@ -41,45 +41,6 @@ module PartitionGardener
         return true if partition.range_end > window[:end]
 
         partition.range_start < window[:end] && partition.range_end > window[:start]
-      end
-
-      def covering(occupied_segments, bucket)
-        occupied_segments.find do |segment|
-          next false if segment.range_start > bucket
-
-          segment.range_end == :max || segment.range_end > bucket
-        end
-      end
-
-      def next_bucket_index(buckets, bound, from:)
-        return buckets.length if bound == :max
-
-        index = from
-        index += 1 while index < buckets.length && buckets[index] < bound
-        index
-      end
-
-      def finish_with_high_end(segments, occupied_segments:, table_name:, active_end:)
-        leftover = occupied_segments.reject { |occupant| segments.any? { |segment| segment.name == occupant.name } }
-        leftover.each { |occupant| segments << occupant }
-
-        return segments if occupied_segments.any? { |segment| segment.range_end == :max }
-
-        segments << Plan::Segment.new(
-          name: Naming.future_partition_name(table_name),
-          range_start: future_start(occupied_segments, active_end),
-          range_end: :max,
-          kind: :future
-        )
-        segments
-      end
-
-      def future_start(occupied_segments, active_end)
-        later_ends = occupied_segments.filter_map do |segment|
-          segment.range_end if segment.range_end.is_a?(Date) && segment.range_end > active_end
-        end
-
-        [active_end, *later_ends].max
       end
     end
   end

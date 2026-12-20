@@ -8,14 +8,11 @@ module PartitionGardener
         end
 
         def build_segments(config:, active_start:, active_end:, hot_months:, occupied_segments: [])
-          strategy = Strategy::DateRange.new(config)
-          buckets = strategy.send(:each_bucket_in_range, active_start, active_end)
           bucket = config.fetch(:bucket, :month)
 
           ZoneSegments.build_filler_and_hot_segments(
             table_name: config[:table_name],
-            buckets: buckets,
-            hot_buckets: hot_months,
+            hot_buckets: hot_months.select { |date| DateBucket.beginning_of_bucket(date, bucket) == date },
             active_start: active_start,
             active_end: active_end,
             hot_bucket_name: config[:partition_name_format],

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.3.11 (2026-12-20)
+
+- Prevent maintenance from deleting the only copy of a row in `DEFAULT` when no other partition covers its key. [Check historical keys on upgrade](docs/operations.md#check-historical-gaps-on-upgrade) if earlier runs may have drained gaps. The fix cannot restore deleted rows.
+- Stop partially completed batches and expose the last selected composite key through `UnmovedRowsRemaining#last_cursor`.
+- Resume interrupted row moves even when `plan` reports `changed: false`. Stop for inspection if staging, the checkpoint or the attached partitions disagree.
+- Keep each source partition attached if its transfer to staging fails. Allow for longer write pauses during large rebalances, even for inserts into other partitions.
+- Preserve the caller's transaction during standalone PostgreSQL maintenance and allow retries after checkpoint table creation rolls back.
+- Fill uncovered parts of the active date window and skip whole-month archives that would overlap existing partitions. Reject duplicate target partition names.
+- Count integer bands from `active_id_lo` and exclude rows beyond the active window from the final band.
+- Show current partition bounds in `plan` and `audit` immediately after maintenance and reduce catalog queries for large date windows.
+
 ## 0.3.10 (2026-11-19)
 
 - Fix monthly premake so overlapping rows already in the default partition are moved into the new month child and attached under a parent write lock before create, instead of failing with a partition check violation

@@ -5,6 +5,7 @@ RSpec.describe PartitionGardener::PgConnection do
   let(:connection) { described_class.new(raw_connection) }
 
   before do
+    allow(raw_connection).to receive(:transaction_status).and_return(PG::PQTRANS_IDLE)
     allow(raw_connection).to receive(:escape_string) { |value| value.gsub("'", "''") }
     allow(raw_connection).to receive(:quote_ident).with("events").and_return('"events"')
     allow(raw_connection).to receive_messages(exec_params: instance_double(PG::Result, getvalue: "t", ntuples: 1), exec: instance_double(PG::Result, :ntuples => 0, :cmd_tuples => 0, :[] => nil, :each => [].each))

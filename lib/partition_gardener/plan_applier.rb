@@ -11,18 +11,24 @@ module PartitionGardener
     def apply!(plan)
       DefaultPartition.ensure!(@config, executor: @executor)
       attached = attached_tail_segments
-      return unless plan.changed?(attached)
-
       table_name = @config[:table_name]
       staging_name = rebalance_staging_partition_name(table_name)
-      plan_signature = PlanDiff.plan_signature(plan.segments)
-      PartitionGardener.configuration.current_run_metrics&.plan_signature = plan_signature
       record = run_record_enabled? ? RunRecord.load(table_name) : nil
+      changed = plan.changed?(attached)
+      staging_exists = Connection.partition_exists?(staging_name)
+      return unless changed || staging_exists || record&.incomplete?
 
-      guard_against_orphaned_staging!(staging_name, record, plan_signature)
+      plan_signature = PlanDiff.plan_signature(plan.segments)
+      resume = resume_pending?(record, plan_signature, staging_name, staging_exists)
+      if resume && changed && record.phase_at_least?("segments") && !MaintenanceBackend.hybrid?(@config)
+        raise OrphanedRebalanceStaging, "attached partitions changed after target creation for #{table_name}"
+      end
+      return unless changed || resume
+
+      PartitionGardener.configuration.current_run_metrics&.plan_signature = plan_signature
       operations = PlanDiff.operations(attached, plan.segments)
 
-      if resumable_run?(record, plan_signature, staging_name)
+      if resume
         notify_resume(record)
         apply_resuming!(plan, operations, staging_name, record)
       elsif incremental_rebalance?
@@ -72,20 +78,20 @@ module PartitionGardener
       @config.fetch(:run_record_enabled, PartitionGardener.configuration.run_record_enabled)
     end
 
-    def resumable_run?(record, plan_signature, staging_name)
-      return false unless run_record_enabled? && record&.incomplete?
-      return false unless record.plan_signature == plan_signature
-      return false unless Connection.partition_exists?(staging_name)
+    def resume_pending?(record, plan_signature, staging_name, staging_exists)
+      matching = record&.incomplete? && record.plan_signature == plan_signature
+      unless staging_exists
+        if record&.phase == "segments" || record&.staging_row_count.to_i.positive?
+          raise OrphanedRebalanceStaging, "missing #{staging_name} for an interrupted rebalance"
+        end
+        RunRecord.clear(record.table_name) if matching && record.phase_at_least?("rows")
+        return false
+      end
 
-      true
-    end
-
-    def guard_against_orphaned_staging!(staging_name, record, plan_signature)
-      return unless Connection.partition_exists?(staging_name)
-      return if resumable_run?(record, plan_signature, staging_name)
+      return true if matching && !record.phase_at_least?("rows")
 
       row_count = Connection.count_rows_in_partition_table(staging_name)
-      return if row_count.zero?
+      return matching if row_count.zero?
 
       raise OrphanedRebalanceStaging,
         "#{staging_name} holds #{row_count} row(s) from an interrupted rebalance; " \
@@ -231,9 +237,13 @@ module PartitionGardener
         next if skip_names.include?(partition_name)
         next unless Connection.partition_attached?(table_name, partition_name)
 
-        @executor.detach_partition(table_name, partition_name)
-        @executor.move_all_rows_between_partitions!(partition_name, staging_name, conflict_key, cursor_columns: cursor_columns)
-        @executor.drop_table(partition_name)
+        # A restart discovers sources through the parent. Never commit a detach
+        # while the source still holds rows that have not reached staging.
+        connection.transaction do
+          @executor.detach_partition(table_name, partition_name)
+          @executor.move_all_rows_between_partitions!(partition_name, staging_name, conflict_key, cursor_columns: cursor_columns)
+          @executor.drop_table(partition_name)
+        end
       end
     end
 

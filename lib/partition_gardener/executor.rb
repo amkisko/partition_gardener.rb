@@ -193,16 +193,12 @@ module PartitionGardener
 
         moved_rows += batch_result[:deleted]
         last_cursor = batch_result[:last_cursor]
-        if batch_result[:deleted].zero?
-          if batch_result[:batch_size].positive?
-            raise UnmovedRowsRemaining.new(
-              source_partition_name: source_partition_name,
-              batch_size: batch_result[:batch_size],
-              last_cursor: last_cursor
-            )
-          end
-
-          break
+        if batch_result[:deleted] != batch_result[:batch_size]
+          raise UnmovedRowsRemaining.new(
+            source_partition_name: source_partition_name,
+            batch_size: batch_result[:batch_size],
+            last_cursor: last_cursor
+          )
         end
         break if batch_result[:batch_size] < @batch_size
       end
@@ -216,11 +212,12 @@ module PartitionGardener
     end
 
     def execute_move_batch(source_partition_name:, insert_target:, where_condition:, conflict_key:, cursor_columns:, last_cursor:)
-      order_sql = cursor_columns.map { |column| @connection.quote_column_name(column) }.join(", ")
+      columns = cursor_columns.map { |column| @connection.quote_column_name(column) }
+      order_sql = columns.join(", ")
+      descending = columns.map { |column| "#{column} DESC" }.join(", ")
       conflict_key_sql = quoted_conflict_key(conflict_key)
       cursor_columns_sql = order_sql
-      inserted_not_exists_sql = column_match_sql("inserted_rows", "batch_rows", cursor_columns)
-      target_exists_sql = column_match_sql("target_rows", "batch_rows", conflict_key)
+      target_exists_sql = column_match_sql("target_rows", "(batch_rows.payload)", conflict_key)
       removable_match_sql = column_match_sql("source_rows", "removable_rows", cursor_columns)
       returning_sql = cursor_columns.map { |column| "source_rows.#{@connection.quote_column_name(column)}" }.join(", ")
 
@@ -230,32 +227,31 @@ module PartitionGardener
       where_parts << keyset_sql if keyset_sql
       where_clause = where_parts.any? ? "WHERE #{where_parts.join(" AND ")}" : ""
 
+      # A parent scan also sees the source leaf. Only a different physical
+      # relation can witness a surviving copy of a skipped insert.
       sql = <<~SQL
         WITH batch_rows AS (
-          SELECT *
-          FROM #{quoted_table(source_partition_name)}
+          SELECT ROW(original.*)::#{quoted_table(source_partition_name)} AS payload, original.tableoid AS source_table
+          FROM #{quoted_table(source_partition_name)} AS original
           #{where_clause}
-          ORDER BY #{order_sql}
+          ORDER BY #{columns.map { |column| "original.#{column}" }.join(", ")}
           LIMIT #{@batch_size}
+          FOR UPDATE
         ),
         inserted_rows AS (
           INSERT INTO #{insert_target}
-          SELECT * FROM batch_rows
+          SELECT (payload).* FROM batch_rows
           ON CONFLICT (#{conflict_key_sql}) DO NOTHING
           RETURNING #{cursor_columns_sql}
         ),
         duplicates_at_target AS (
-          SELECT #{cursor_columns_sql}
+          SELECT (payload).*
           FROM batch_rows
-          WHERE NOT EXISTS (
-            SELECT 1
-            FROM inserted_rows
-            WHERE #{inserted_not_exists_sql}
-          )
-          AND EXISTS (
+          WHERE EXISTS (
             SELECT 1
             FROM #{insert_target} AS target_rows
             WHERE #{target_exists_sql}
+              AND target_rows.tableoid <> batch_rows.source_table
           )
         ),
         removable_rows AS (
@@ -276,8 +272,8 @@ module PartitionGardener
             SELECT row_to_json(last_row)
             FROM (
               SELECT #{order_sql}
-              FROM batch_rows
-              ORDER BY #{order_sql} DESC
+              FROM (SELECT (payload).* FROM batch_rows) AS selected_rows
+              ORDER BY #{descending}
               LIMIT 1
             ) AS last_row
           ) AS last_cursor

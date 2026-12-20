@@ -46,6 +46,34 @@ RSpec.describe "executor row moves", :integration do
     expect(count_rows(destination_table)).to eq(1)
   end
 
+  it "stops if even one selected key was neither inserted nor present" do
+    connection.execute(<<~SQL)
+      INSERT INTO #{source_table} VALUES (1, '2026-09-01'), (2, '2026-09-02');
+      CREATE OR REPLACE FUNCTION pg_temp.skip_second() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.id = 2 THEN RETURN NULL; END IF; RETURN NEW; END;
+      $$;
+      CREATE TRIGGER skip_second BEFORE INSERT ON #{destination_table}
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_second();
+    SQL
+    expect {
+      executor.move_all_rows_between_partitions!(source_table, destination_table, conflict_key)
+    }.to raise_error(PartitionGardener::UnmovedRowsRemaining) { |error|
+      expect(error.last_cursor).to eq([2, "2026-09-02"])
+    }
+    expect(connection.select_values("SELECT id FROM #{source_table}")).to eq([2])
+    expect(connection.select_values("SELECT id FROM #{destination_table}")).to eq([1])
+  end
+
+  it "moves columns whose names match internal row aliases" do
+    connection.execute(<<~SQL)
+      ALTER TABLE #{source_table} ADD COLUMN original text;
+      ALTER TABLE #{destination_table} ADD COLUMN original text;
+      INSERT INTO #{source_table} VALUES (1, '2026-09-01', 'kept');
+    SQL
+    executor.move_all_rows_between_partitions!(source_table, destination_table, conflict_key)
+    expect(connection.select_value("SELECT original FROM #{destination_table}")).to eq("kept")
+  end
+
   it "clears duplicate rows from the source when the destination already holds the conflict key" do
     occurred_on = Date.new(2024, 6, 15)
     insert_row!(source_table, id: 1, occurred_on: occurred_on)

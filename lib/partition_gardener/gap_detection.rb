@@ -2,8 +2,8 @@ module PartitionGardener
   class GapDetection
     Gap = Data.define(:range_start, :range_end, :message)
 
-    def self.call(table_name, config: Registry.find_by_table_name(table_name))
-      new(table_name, config: config).call
+    def self.call(table_name, config: Registry.find_by_table_name(table_name), segments: nil)
+      new(table_name, config: config).call(segments: segments)
     end
 
     def initialize(table_name, config: nil)
@@ -11,13 +11,13 @@ module PartitionGardener
       @config = config || Registry.find_by_table_name(table_name)
     end
 
-    def call
+    def call(segments: nil)
       return [] unless @config
 
       strategy = Strategy.for(@config)
       return [] unless range_layout?(strategy)
 
-      segments = strategy.attached_tail_segments
+      segments ||= strategy.attached_tail_segments
       return [] if segments.empty?
 
       sorted = segments.sort_by { |segment| [segment.range_start, segment.name] }

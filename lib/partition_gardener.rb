@@ -89,6 +89,7 @@ module PartitionGardener
     end
 
     def audit(table_name)
+      Connection.clear_attached_partitions_cache!
       configs = Registry.configs_for_table(table_name)
       raise ArgumentError, "no config for #{table_name}" if configs.empty?
 
@@ -100,6 +101,7 @@ module PartitionGardener
     end
 
     def plan(table_name: nil, config: nil)
+      Connection.clear_attached_partitions_cache!
       if config
         return PlanReport.build(config)
       end
@@ -140,6 +142,7 @@ module PartitionGardener
     end
 
     def plan_all
+      Connection.clear_attached_partitions_cache!
       reports = []
       Registry.each_table_config do |config|
         next unless Connection.table_is_partitioned?(config[:table_name])
@@ -150,6 +153,7 @@ module PartitionGardener
     end
 
     def plan_all_tables
+      Connection.clear_attached_partitions_cache!
       Registry.each_table_config.map { |config| PlanReport.build(config) }
     end
 
@@ -208,6 +212,7 @@ module PartitionGardener
 
         metrics
       ensure
+        Connection.clear_attached_partitions_cache!
         configuration.current_run_metrics = nil
       end
     end

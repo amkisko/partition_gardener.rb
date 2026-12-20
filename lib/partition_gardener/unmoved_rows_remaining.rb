@@ -8,7 +8,7 @@ module PartitionGardener
       @last_cursor = last_cursor
       super(
         "Stopped moving rows from #{source_partition_name}: " \
-        "batch selected #{batch_size} row(s) but none could be removed"
+        "could not move the entire batch of #{batch_size} row(s)"
       )
     end
   end

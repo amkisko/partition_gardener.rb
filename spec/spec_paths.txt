@@ -4,7 +4,9 @@ spec/integration/hash_branches_maintenance_spec.rb
 spec/integration/pg_connection_maintenance_spec.rb
 spec/integration/premake_monthly_spec.rb
 spec/integration/partman_probe_transaction_spec.rb
+spec/integration/rebalance_recovery_spec.rb
 spec/integration/rebalance_resume_spec.rb
+spec/integration/row_conservation_spec.rb
 spec/integration/advisory_lock_spec.rb
 spec/integration/executor_move_spec.rb
 spec/integration/child_column_align_spec.rb
@@ -44,4 +46,5 @@ spec/partition_gardener/sql_run_record_store_spec.rb
 spec/partition_gardener/stdlib_extensions_spec.rb
 spec/partition_gardener/strategy_spec.rb
 spec/partition_gardener/templates_spec.rb
+spec/partition_gardener/window_invariants_spec.rb
 spec/release_spec.rb

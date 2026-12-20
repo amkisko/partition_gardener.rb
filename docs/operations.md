@@ -39,6 +39,8 @@ Ruby single table: `PartitionGardener.run!(table_name: "events", job_class_name:
 
 Always `plan` before the first `apply` after a registry or template change. In production, prefer the scheduled job; use CLI `apply` for targeted recovery.
 
+When a plan replaces a large child, compare the longest blocked write with the application's timeout before scheduling the run. In a [local rebalance test](issues/20261219233837_partition-maintenance-hardening.md#concurrent-writers), inserts through the parent waited even when they targeted an unchanged month. Test with your own child sizes, indexes and write patterns. Schedule a maintenance window if the application cannot tolerate the measured pauses.
+
 ## RunSummary fields
 
 `run!` and CLI `apply` return `RunSummary` JSON (`schema_version` 1.0):
@@ -73,7 +75,7 @@ default partition is missing — incomplete creation migration. Action: create d
 
 partition horizon is X days ahead (below 30) — premake or sliding-window rebalance behind. Action: `apply`; verify `active_months` / premake settings.
 
-partition gap: uncovered range between … — overlapping manual DDL or interrupted rebalance. Action: `plan` to see target; `apply`; avoid hand-attaching overlapping children.
+A gap can be intentional between the active window and a later attached range. Compare the attached and target bounds in `plan`. Rows without a matching range stay in DEFAULT. If a month is already partly occupied, maintenance fills the uncovered active ranges and skips any whole-month archive that would overlap the existing child.
 
 no attached tail partition extends to MAXVALUE — missing `_future` or open tail. Action: `apply`; compare `attached_segments` vs `target_segments` in plan.
 
@@ -87,11 +89,35 @@ Gardener persists checkpoints in `partition_gardener_checkpoints` when `run_reco
 
 1. Read `errors` and notifier context (`table_name`, `action`).
 2. `audit TABLE` — confirm default count and gaps unchanged or worse.
-3. `plan TABLE` — if `changed` is true, layout still needs work.
-4. Retry `run!(table_name: TABLE)` — incremental rebalance resumes when `plan_signature` matches the stored record.
-5. If a staging partition `TABLE_rebalance_staging` exists and blocks progress, inspect row count and consult gem issues; orphaned staging outside a matching `plan_signature` is cleared on the next full apply.
+3. Check `plan TABLE`. Even with `changed: false`, rows may still be in `TABLE_rebalance_staging`. Inspect the checkpoint, staging and parent keys before assuming the run finished.
+4. Retry `run!(table_name: TABLE)` after resolving the original failure. A matching checkpoint can resume after the target children are in place. In session mode each source detach, transfer to staging and removal runs in one transaction. Allow for locks lasting through that source's transfer.
+5. On `OrphanedRebalanceStaging`, preserve the staging table. Check actual row locations, checkpoint phase, plan signature and catalog bounds before manual recovery. A populated staging table with no matching checkpoint blocks maintenance.
 
 Set `continue_on_error: false` only when you want the job to stop on the first table failure.
+
+## Check historical gaps on upgrade
+
+If earlier maintenance could have drained a gap, identify each affected shard and half-open interval from the bounds at the time of the run. An empty DEFAULT today cannot establish whether those runs preserved rows. The fix cannot recover deleted rows.
+
+On an isolated copy, prepare `history_keys` from an independent backup predating the suspect run or a complete change log. Account for legitimate deletes, key changes and retention through the comparison date. Use the complete unique key, including the partition key. Adapt both date filters and the table names below. Query the parent so rows that moved to another attached child still count.
+
+```sql
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+WITH expected AS (
+  SELECT id, occurred_on FROM history_keys
+  WHERE occurred_on >= DATE '2026-10-01' AND occurred_on < DATE '2026-11-01'
+), missing AS (
+  SELECT id, occurred_on FROM expected
+  EXCEPT
+  SELECT id, occurred_on FROM events
+  WHERE occurred_on >= DATE '2026-10-01' AND occurred_on < DATE '2026-11-01'
+)
+SELECT (SELECT count(*) FROM expected) AS historical_keys, count(*) AS missing_from_parent
+FROM missing;
+COMMIT;
+```
+
+If the history is unavailable, incomplete or empty, record the interval as unverified. Zero missing keys covers only the supplied history. For a positive count, inspect the missing keys privately and check staging, detached children and application changes before deciding whether to restore from backup. The difference alone cannot identify the cause.
 
 ## Retention during operations
 

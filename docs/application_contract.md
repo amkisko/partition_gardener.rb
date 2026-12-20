@@ -15,7 +15,7 @@ How host applications should behave around partitioned tables: queries, writes, 
 
 Maintenance runs move rows in batches keyed by `(partition_key, conflict_key)`:
 
-- Moves are delete-from-source, insert-into-target within transactions; logical row identity is preserved when `conflict_key` is stable.
+- Batch moves insert first. A skipped insert permits source deletion only when the conflict key exists in a different physical table. Use a stable, non-null unique key.
 - Row-level triggers and callbacks fire per batch; prefer idempotent side effects or defer heavy work to jobs keyed by `conflict_key`.
 - Counter caches and Rails `counter_cache` on associations may drift during moves; use snapshots or reconcile after maintenance ([partition_landscape.md](partition_landscape.md#aggregates-totals-and-snapshots)).
 - Outbox and change-data-capture streams may emit move pairs; consumers should treat `(id, partition_key)` as identity.
@@ -24,7 +24,7 @@ After a run with high `rows_moved`, schedule snapshot recompute for affected buc
 
 ## Insert routing failures
 
-Row in `default` — key outside attached bounds or horizon lag. Application response: fix key; gardener drains default on next run.
+For a row in `default`, check the key and the attached bounds. Maintenance leaves unmatched rows there until a suitable range or branch becomes available.
 
 PostgreSQL routing error — no child accepts key. Application response: `apply` to extend horizon; never silence without ops review.
 

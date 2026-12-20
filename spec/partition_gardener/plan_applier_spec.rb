@@ -38,6 +38,7 @@ RSpec.describe PartitionGardener::PlanApplier do
 
     allow(PartitionGardener::DefaultPartition).to receive(:ensure!)
     connection = double("connection")
+    allow(connection).to receive(:transaction).and_yield
     allow(connection).to receive(:execute).and_return([])
     allow(connection).to receive(:quote) { |value| "'#{value}'" }
     allow(connection).to receive(:quote_table_name) { |name| %("#{name}") }

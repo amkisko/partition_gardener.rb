@@ -41,7 +41,7 @@ module PartitionGardener
 
         Connection.attached_partitions(table_name).filter_map do |partition|
           next if partition.default
-          next unless managed_tail_partition?(partition.name, window: window)
+          next unless managed_tail_partition?(partition, window: window)
 
           Plan::Segment.new(
             name: partition.name,
@@ -57,7 +57,7 @@ module PartitionGardener
         dedicated_partition_counts = {}
         dedicated_partitions = hot_bucket_partitions_in_window(window).to_h
 
-        heatmap_source_partitions(window).each do |partition_name|
+        heatmap_source_partitions(dedicated_partitions).each do |partition_name|
           counts = counts_by_bucket_in_partition(partition_name)
           counts.each { |bucket, count| bucket_counts[bucket] += count }
 
@@ -85,8 +85,8 @@ module PartitionGardener
         end
 
         dedicated_counts = heatmap.fetch(:dedicated_partition_counts, {})
-        hot_bucket_partitions_in_window(window).each do |_partition_name, bucket|
-          row_count = dedicated_counts[bucket]
+        dedicated_counts.each do |bucket, row_count|
+          next unless bucket_in_window?(bucket, window)
           next if row_count.nil?
 
           if row_count >= split_row_threshold
@@ -102,17 +102,15 @@ module PartitionGardener
       def managed_tail_partition_names(window: active_window)
         Connection.attached_partitions(table_name).filter_map do |partition|
           next if partition.default
-          next unless managed_tail_partition?(partition.name, window: window)
+          next unless managed_tail_partition?(partition, window: window)
 
           partition.name
         end
       end
 
       def tail_slot_name?(partition_name)
-        partition_name == current_partition_name(table_name) ||
-          partition_name == open_partition_name(table_name) ||
-          partition_name == future_partition_name(table_name) ||
-          partition_name.match?(/^#{Regexp.escape(table_name)}_open_\d+$/)
+        @tail_slot_pattern ||= /\A#{Regexp.escape(table_name)}_(?:current|open(?:_\d+)?|future)\z/
+        @tail_slot_pattern.match?(partition_name)
       end
 
       def current_and_future_where_condition(window: active_window)
@@ -201,29 +199,17 @@ module PartitionGardener
         DateBucket.end_of_bucket(bucket.to_date, date_bucket)
       end
 
-      def each_bucket_in_range(range_start, range_end_exclusive)
-        buckets = []
-        bucket = beginning_of_bucket(range_start)
-
-        while bucket < range_end_exclusive
-          buckets << bucket
-          bucket = DateBucket.next_bucket(bucket, date_bucket)
-        end
-
-        buckets
-      end
-
       def bucket_in_window?(bucket, window)
         return false if window[:start].nil? || window[:end].nil?
 
         bucket >= window[:start] && bucket < window[:end]
       end
 
-      def managed_tail_partition?(partition_name, window:)
+      def managed_tail_partition?(partition, window:)
+        partition_name = partition.name
         return true if tail_slot_name?(partition_name)
 
-        partition = Connection.attached_partitions(table_name).find { |item| item.name == partition_name }
-        return true if partition && Layout::OccupiedWindow.overlap?(partition, window)
+        return true if Layout::OccupiedWindow.overlap?(partition, window)
 
         bucket = archive_bucket_from_partition_name(partition_name)
         bucket && bucket_in_window?(bucket, window)
@@ -236,24 +222,11 @@ module PartitionGardener
         :hot_bucket
       end
 
-      def heatmap_source_partitions(window)
-        names = tail_slot_names_for_heatmap.select { |name| Connection.partition_attached?(table_name, name) }
-        names.concat(hot_bucket_partitions_in_window(window).map(&:first))
-        names.uniq
-      end
-
-      def tail_slot_names_for_heatmap
-        [
-          current_partition_name(table_name),
-          open_partition_name(table_name),
-          future_partition_name(table_name)
-        ] + open_slot_partition_names
-      end
-
-      def open_slot_partition_names
-        Connection.attached_partitions(table_name).map(&:name).select do |partition_name|
-          partition_name.match?(/^#{Regexp.escape(table_name)}_open_\d+$/)
+      def heatmap_source_partitions(dedicated_partitions)
+        names = Connection.attached_partitions(table_name).filter_map do |partition|
+          partition.name if !partition.default && tail_slot_name?(partition.name)
         end
+        names | dedicated_partitions.keys
       end
 
       def hot_bucket_partitions_in_window(window)

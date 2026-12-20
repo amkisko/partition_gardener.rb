@@ -9,7 +9,7 @@ module PartitionGardener
       plan = planner.build
       attached_segments = planner.attached_tail_segments
       operations = PlanDiff.operations(attached_segments, plan.segments)
-      gaps = GapDetection.call(config[:table_name], config: config)
+      gaps = GapDetection.call(config[:table_name], config: config, segments: attached_segments)
 
       new(
         table_name: config[:table_name],
