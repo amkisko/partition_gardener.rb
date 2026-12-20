@@ -24,6 +24,17 @@ RSpec.describe ReleaseVersionCheck do
     RUBY
   end
 
+  def capture_release_script(stdin_data)
+    Open3.capture3(
+      Bundler.unbundled_env,
+      Gem.ruby,
+      "-e",
+      bootstrap,
+      stdin_data: stdin_data,
+      unsetenv_others: true
+    )
+  end
+
   describe ".changelog_notes_for" do
     def write_changelog(content)
       path = File.join(Dir.mktmpdir, "CHANGELOG.md")
@@ -75,7 +86,7 @@ RSpec.describe ReleaseVersionCheck do
   end
 
   it "refuses to publish when standard input ends without an answer" do
-    output, error, status = Open3.capture3(Gem.ruby, "-e", bootstrap, stdin_data: "")
+    output, error, status = capture_release_script("")
 
     aggregate_failures do
       expect(status.exitstatus).to eq(1), error
@@ -84,7 +95,7 @@ RSpec.describe ReleaseVersionCheck do
   end
 
   it "accepts the displayed default after an explicit Enter" do
-    output, error, status = Open3.capture3(Gem.ruby, "-e", bootstrap, stdin_data: "\n")
+    output, error, status = capture_release_script("\n")
 
     aggregate_failures do
       expect(status).to be_success, error

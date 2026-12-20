@@ -2,9 +2,18 @@ require "json"
 require "open3"
 
 RSpec.describe "partition_gardener boot footprint" do
+  def lockfile_paths
+    Dir[File.expand_path("../../{Gemfile.lock,gemfiles/*.gemfile.lock}", __dir__)]
+  end
+
+  def original_lockfiles
+    @original_lockfiles ||= lockfile_paths.to_h { |path| [path, File.read(path)] }
+  end
+
+  before { original_lockfiles }
+
   def run_snippet(code)
     output, error, status = Open3.capture3(
-      {"BUNDLE_GEMFILE" => File.expand_path("../../Gemfile", __dir__)},
       "bundle", "exec", "ruby", "-e", code,
       chdir: File.expand_path("../..", __dir__)
     )
@@ -59,5 +68,18 @@ RSpec.describe "partition_gardener boot footprint" do
     expect(snapshot.fetch("cli_constant")).to eq("constant")
     expect(snapshot.fetch("hot_switch_constant")).to eq("constant")
     expect(snapshot.fetch("integer_duration")).to be(true)
+  end
+
+  it "does not rewrite Bundler lockfiles" do
+    run_snippet(<<~RUBY)
+      require "json"
+      require "partition_gardener"
+      puts({ok: true}.to_json)
+    RUBY
+
+    changed_lockfiles = original_lockfiles.filter_map do |path, content|
+      path if File.read(path) != content
+    end
+    expect(changed_lockfiles).to eq([])
   end
 end
